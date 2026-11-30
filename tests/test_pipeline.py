@@ -7,7 +7,7 @@ import os, asyncio, base64, io, json, pathlib, sys
 from playwright.async_api import async_playwright
 from PIL import Image
 
-APP = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent / 'index.html').resolve().as_uri()
+APP = os.environ.get("APP_URL") or pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent / 'index.html').resolve().as_uri()
 
 MOCK = r"""
 window.__calls=[]; window.__prompts=[]; window.__fail404=false;

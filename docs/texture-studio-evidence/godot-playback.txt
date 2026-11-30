@@ -1,0 +1,6 @@
+Godot Engine v4.7.2.stable.official.ed1daf0bf - https://godotengine.org
+
+PASS Godot imported forge-original.glb mesh instances=1
+PASS Godot imported forge-export.glb mesh instances=1
+PASS Godot imported oven-original.glb mesh instances=2 clip=Open and close hinge from (0, 0, 0, 1) to (0.670385, 0, 0, 0.742014)
+PASS Godot imported oven-export.glb mesh instances=2 clip=Open and close hinge from (0, 0, 0, 1) to (0.670385, 0, 0, 0.742014)

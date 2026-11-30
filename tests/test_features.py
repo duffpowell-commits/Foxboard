@@ -1,7 +1,8 @@
+import os
 import asyncio, json
 from playwright.async_api import async_playwright
 import pathlib
-APP = (pathlib.Path(__file__).resolve().parent.parent / 'index.html').as_uri()
+APP = os.environ.get("APP_URL") or (pathlib.Path(__file__).resolve().parent.parent / 'index.html').as_uri()
 MOCK = r"""
 window.__saved=[];
 const N=16; const rows=[]; for(let y=0;y<N;y++){ let r=''; for(let x=0;x<N;x++) r+= (x>3&&x<12&&y>3&&y<12)?((x+y)%2?'1':'0'):'.'; rows.push(r); }

@@ -18,7 +18,7 @@ const REPO = path.resolve(__dirname, '../..');
   const body = fs.readFileSync(pos[0], 'utf8'), filesDir = path.resolve(opt.files || '.');
   const browser = await pw.chromium.launch(); const page = await browser.newPage({ viewport: { width: 390, height: 820 } });
   const errors = []; page.on('pageerror', e => errors.push(String(e)));
-  await page.goto('file://' + path.join(REPO, 'index.html'));
+  await page.goto(process.env.APP_URL || 'file://' + path.join(REPO, 'index.html'));
   await page.waitForFunction(() => window.Foxboard && window.__fb);
   await page.exposeFunction('__save', (name, b64) => { const p = path.join(filesDir, name); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, Buffer.from(b64, 'base64')); return p; });
   await page.exposeFunction('__saveForge', files => { const out = []; for (const [rel, content] of Object.entries(files)) { if (!/^forge\/jobs\/[A-Za-z0-9_.-]+$/.test(rel)) throw new Error('bad path ' + rel); const p = path.join(REPO, rel); fs.writeFileSync(p, content); out.push(rel); } return out; });

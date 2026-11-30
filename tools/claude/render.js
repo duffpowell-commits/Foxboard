@@ -7,7 +7,7 @@ const { chromium } = pw;
   if (!docPath || !outBase) { console.error('usage: node render.js doc.json out [scale]'); process.exit(2); }
   const doc = JSON.parse(fs.readFileSync(docPath, 'utf8')), scale = +scaleArg || 1;
   const browser = await chromium.launch(); const page = await browser.newPage();
-  await page.goto('file://' + path.resolve(__dirname, '../../index.html'));
+  await page.goto(process.env.APP_URL || 'file://' + path.resolve(__dirname, '../../index.html'));
   await page.waitForFunction(() => window.__fb);
   const pngs = await page.evaluate(async ({ doc, scale }) => {
     window.__fb.doc = doc;

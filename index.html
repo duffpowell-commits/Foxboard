@@ -1002,7 +1002,30 @@ const studioModules = [
   'three', 'three/addons/loaders/GLTFLoader.js', 'three/addons/exporters/GLTFExporter.js',
   'three/addons/controls/OrbitControls.js', 'three/addons/environments/RoomEnvironment.js'
 ];
-let closeTextureStudio;
+let closeTextureStudio, studioInspection;
+
+function inspectStudioAsset(asset){
+  const meshes=[], materials=[], seen=new Map();
+  asset.scene.traverse(node=>{
+    if(!node.isMesh) return;
+    const geometry=node.geometry;
+    const triangles=Math.floor((geometry.index?.count??geometry.attributes.position.count)/3);
+    const source=asset.parser.json;
+    const sourceName=n=>source.nodes?.[asset.parser.associations.get(n)?.nodes]?.name||n.name||n.type;
+    const path=[]; for(let n=node;n&&n!==asset.scene;n=n.parent) path.unshift(sourceName(n));
+    const meshName=source.meshes?.[asset.parser.associations.get(node)?.meshes]?.name||node.geometry.name||node.name;
+    const slots=[node.material].flat().map(material=>{
+      if(!seen.has(material)){
+        const name=material.name||`Material ${materials.length+1}`;
+        const textures=Object.entries(material).filter(([,v])=>v?.isTexture).map(([slot,t])=>({slot,width:t.image?.width??null,height:t.image?.height??null}));
+        seen.set(material,materials.length); materials.push({name,textures});
+      }
+      return seen.get(material);
+    });
+    meshes.push({name:sourceName(node),meshName,path:path.join(" / "),triangles,materials:slots});
+  });
+  return {triangleCount:meshes.reduce((total,m)=>total+m.triangles,0),meshes,materials,animations:asset.animations.map(a=>({name:a.name||"Unnamed clip",duration:a.duration,tracks:a.tracks.length}))};
+}
 
 function forgeModelUrl(id){
   return `https://raw.githubusercontent.com/${FORGE_REPO.owner}/${FORGE_REPO.repo}/main/forge/mesh-results/${id}/model.glb`;
@@ -1019,7 +1042,7 @@ function openTextureStudio(job){
 async function mountTextureStudio(body,status,job){
   let active=true;
   let cleanup=()=>{};
-  closeTextureStudio=()=>{ active=false; cleanup(); closeTextureStudio=null; };
+  closeTextureStudio=()=>{ active=false; cleanup(); studioInspection=null; closeTextureStudio=null; };
   let modules;
   try{ modules=await Promise.all(studioModules.map(name=>import(name))); }
   catch{ throw new Error('The 3D renderer could not load. Reopen Texture Studio with an internet connection.'); }
@@ -1110,7 +1133,25 @@ async function mountTextureStudio(body,status,job){
     row('Roughness',roughness),row('Metallic',metalness),row('Import map',mapSlot,mapFile),
     row('Base color relief',relief,makeNormal),
     row('',exportModel,exportMap,exportImage));
-  body.append(row('Open GLB',modelFile),view,assetControls);
+  const inspectorContent=h('div',{style:'overflow-wrap:anywhere;font-size:13px;line-height:1.5;padding:8px 0'});
+  const inspector=h('details',{style:'margin:8px 0;padding:10px;border:1px solid var(--line);border-radius:8px',hidden:''},
+    h('summary',{style:'cursor:pointer;min-height:32px'},'GLB inspector'),inspectorContent);
+  function refreshInspector(){
+    if(!asset) return;
+    studioInspection=inspectStudioAsset(asset);
+    const {triangleCount,meshes,materials,animations}=studioInspection;
+    const item=(text)=>h('div',{},text);
+    inspectorContent.replaceChildren(
+      h('strong',{},`${meshes.length} mesh parts · ${triangleCount.toLocaleString()} triangles`),
+      ...meshes.map(m=>item(`${m.path||m.name}${m.meshName&&m.meshName!==m.name?` (${m.meshName})`:""} · ${m.triangles.toLocaleString()} triangles · ${m.materials.map(i=>materials[i].name).join(', ')}`)),
+      h('strong',{},`Materials (${materials.length})`),
+      ...materials.map(m=>item(`${m.name}: ${m.textures.map(t=>`${t.slot} ${t.width??'?'} × ${t.height??'?'}`).join(', ')||'No textures'}`)),
+      h('strong',{},`Animation clips (${animations.length})`),
+      ...animations.map(a=>item(`${a.name} · ${a.duration.toFixed(2)} s · ${a.tracks} tracks`)),
+      item('Read only · counts include each mesh instance.'));
+    inspector.hidden=false;
+  }
+  body.append(row('Open GLB',modelFile),view,inspector,assetControls);
   const current=()=>materials[Number(slot.value)];
   const refresh=()=>{
     const material=current();
@@ -1170,6 +1211,7 @@ async function mountTextureStudio(body,status,job){
     camera.position.copy(sphere.center).addScaledVector(new T.Vector3(2,1.3,2).normalize(),radius/Math.sin(fitFov)*1.12);
     orbit.update();
     assetControls.disabled=false;
+    refreshInspector();
     refresh();
     drawPreview();
     say(`${label} · ${materials.length} material${materials.length===1?'':'s'}`);
@@ -1191,6 +1233,7 @@ async function mountTextureStudio(body,status,job){
     if(previous) retiredTextures.add(previous);
     material[key]=texture;
     material.needsUpdate=true;
+    refreshInspector();
   }
   function canvasTexture(canvas,key,previous){
     const texture=new T.CanvasTexture(canvas);
@@ -3113,6 +3156,7 @@ const API_DOC={
   render:'render(scale=1, page=current) -> PNG data URL', renderCanvas:'renderCanvas(scale,page) -> canvas',
   exportFile:'exportFile(kind, opts) -> Promise<Blob>. kind: png | jpg | gif | sheet | pdf | video. opts: {scale, page, cols, pad, loops}',
   forge:'forge({prompt, mode:"new"|"sketch"|"edit"|"expand"|"upscale"|"bg", id?, mask?, w,h,n, seed?, tile?, strength?, refCanvas|refSrc?, refStrength?}) -> Promise<jobId>. sketch: img2img from image id (or the whole frame when no id); strength 0.3-0.95 (default 0.87), lower = closer; a flat sketch needs >=0.75 or it stays flat. tile: seamless. seed: lock it to repeat a picture. bg: new background behind a cut-out id. refCanvas/refSrc: style-board workaround for a new subject (not IP-Adapter; FLUX.1-schnell has no style encoder); refStrength 0.15-0.85 default 0.55. game:"lethemoor"|"duffquest" (+ name?): the runner also drops each finished take into that game repo\'s grok_art/<date>-foxboard/<name>-<k>.png (needs the GAME_PUSH_TOKEN secret; result in forge/results/<id>/<k>.sent.json). init on mode new switches to sketch. AI on free GitHub runners (~5-15 min, public). Needs the GitHub connector in the app; Claude can also queue with art_loop.py or git. Jobs must land on main to render. Use mode 3d with an image id for a public textured GLB draft.',
+  inspectGLB:'inspectGLB() -> read-only snapshot of the open Texture Studio model, or null',
   meshStatus:'meshStatus(jobId) -> checks the 3D job and returns its local status and meshReady flag',
   forgeFiles:'forgeFiles(same opts as forge) -> {jid, files:{repoPath: content}, local}: the job files without sending (Claude commits them with git)',
   vary:'vary(jobId, k, "subtle"|"strong") -> Promise<jobId>. Variations of one Forge take (same prompt, seed kept)',
@@ -3142,6 +3186,7 @@ function apiSet(o,p){
 }
 const Foxboard={
   version:2,
+  inspectGLB(){ return studioInspection?JSON.parse(JSON.stringify(studioInspection)):null; },
   help(){ return JSON.parse(JSON.stringify(API_DOC)); },
   newDoc(p){ p=p||{}; endEdit(); if(drawMode) setDrawMode(false); if(magic) endMagic(); beginEdit(); doc=newDoc(p.w||1080,p.h||1080,!!p.pixel,p.name||'Untitled'); if(p.bg!==undefined) doc.bg=p.bg; selId=null; multi.clear(); endEdit(); refreshUI(); renderPages(); fit(); return true; },
   load(d){ beginEdit(); doc=migrate(JSON.parse(JSON.stringify(d))); selId=null; multi.clear(); endEdit(); for(const p of doc.pages) for(const o of p.objects) if(o.type==='image') getImg(o.src); refreshUI(); renderPages(); fit(); return true; },

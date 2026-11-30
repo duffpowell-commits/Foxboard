@@ -3,11 +3,11 @@
 Run: python tests/test_marketing_cards.py
 Requires Playwright Chromium: pip install playwright && python -m playwright install chromium
 """
-import asyncio
+import asyncio, os
 import pathlib
 from playwright.async_api import async_playwright
 
-PAGE = (pathlib.Path(__file__).resolve().parent.parent / "marketing" / "studio_cards.html").as_uri()
+PAGE = os.environ.get("MARKETING_URL") or (pathlib.Path(__file__).resolve().parent.parent / "marketing" / "studio_cards.html").as_uri()
 EXPECTED = {"short": (1080, 1920), "end": (1920, 1080), "thumb": (1280, 720)}
 
 async def main():

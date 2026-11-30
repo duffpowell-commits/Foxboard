@@ -1,7 +1,8 @@
+import os
 import asyncio, base64, io
 from playwright.async_api import async_playwright
 import pathlib
-APP = (pathlib.Path(__file__).resolve().parent.parent / 'index.html').as_uri()
+APP = os.environ.get("APP_URL") or (pathlib.Path(__file__).resolve().parent.parent / 'index.html').as_uri()
 from PIL import Image
 async def main():
     async with async_playwright() as p:

@@ -66,3 +66,5 @@ Open **AI › 3D Texture Studio** and choose a self-contained GLB, or use **Open
 4. Save a preview PNG or export the textured GLB with embedded maps. Import the GLB into your Godot project and inspect it under the game's lighting.
 
 The studio opens self-contained GLB 2.0 models with standard glTF materials. Use Forge for image-to-mesh drafts. UV creation, mesh cleanup and rigging remain separate steps.
+
+The 3D Texture Studio also has a read-only **GLB inspector** below the model preview. Expand it to see mesh/part paths, triangle counts, material names and texture sizes, and animation clip names, duration and track count. It does not edit the model or play animations. Exports remain separate `-textured.glb` downloads. See [verification and limitations](docs/texture-studio-verification.md).

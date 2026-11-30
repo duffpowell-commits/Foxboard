@@ -1,3 +1,4 @@
+import os
 """Magic eraser: brush over an object, tap Erase, it's gone and the gap is filled from the surroundings."""
 import os, asyncio, pathlib, sys
 from playwright.async_api import async_playwright
