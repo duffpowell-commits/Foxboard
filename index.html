@@ -1172,9 +1172,147 @@ function openCanvas(){
     b.append(h('div',{class:'hint'},'Crisp pixels keeps edges sharp and snaps to whole pixels. Grid shows at 600%+ zoom.'));
   });
 }
+/* GLB INSPECTOR START */
+function inspectGLB(input, cap=1024){
+  const a=input instanceof ArrayBuffer?new Uint8Array(input):input;
+  const bad=m=>{throw new Error('GLB: '+m);};
+  if(!(a instanceof Uint8Array)||a.byteLength<20) bad('truncated header');
+  const v=new DataView(a.buffer,a.byteOffset,a.byteLength);
+  if(v.getUint32(0,true)!==0x46546c67||v.getUint32(4,true)!==2) bad('only GLB 2.0 is supported');
+  if(v.getUint32(8,true)!==a.length) bad('incorrect file length');
+  let j,bin=null;
+  for(let p=12;p<a.length;){
+    if(p+8>a.length) bad('truncated chunk header');
+    const n=v.getUint32(p,true),t=v.getUint32(p+4,true); p+=8;
+    if(n%4||n>a.length-p) bad('invalid chunk length');
+    if(!j&&t!==0x4e4f534a) bad('JSON must be first');
+    if(t===0x4e4f534a){if(j) bad('duplicate JSON');try{j=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(a.subarray(p,p+n)));}catch(e){bad('invalid JSON');}}
+    else if(t===0x004e4942){if(bin) bad('duplicate BIN');bin=a.subarray(p,p+n);}
+    p+=n;
+  }
+  if(!j||j.asset?.version!=='2.0') bad('missing glTF 2.0 metadata');
+  const list=k=>{const x=j[k]??[];if(!Array.isArray(x)||x.some(y=>!y||typeof y!=='object')) bad('invalid '+k);return x;};
+  const meshes=list('meshes'),materials=list('materials'),accessors=list('accessors'),views=list('bufferViews'),images=list('images'),textures=list('textures'),skins=list('skins'),animations=list('animations'),nodes=list('nodes'),buffers=list('buffers');
+  const warnings=[], warn=m=>{if(!warnings.includes(m))warnings.push(m);};
+  const nat=(n,label)=>{if(!Number.isSafeInteger(n)||n<0)bad('invalid '+label);return n;};
+  const ref=(arr,n,label)=>{if(!Number.isInteger(n)||!arr[n])bad('invalid '+label+' index');return arr[n];};
+  if(j.extensionsRequired!==undefined&&!Array.isArray(j.extensionsRequired))bad('invalid required extensions');
+  for(const ext of j.extensionsRequired||[])warn('Unsupported required extension: '+ext+'; estimates may be incomplete.');
+  if(buffers.some(b=>b.uri)||images.some(im=>im.uri))warn('External or data-URI resources are not loaded; estimates may be incomplete.');
+  const bytesOf=i=>{
+    const b=ref(views,i,'bufferView'),buf=ref(buffers,b.buffer,'buffer');
+    const offset=nat(b.byteOffset??0,'buffer offset'),len=nat(b.byteLength,'buffer length');
+    if(offset+len>nat(buf.byteLength,'buffer byteLength'))bad('bufferView out of bounds');
+    if(b.buffer!==0||buf.uri)return null;
+    if(!bin||offset+len>bin.length)bad('BIN bufferView out of bounds');
+    return bin.subarray(offset,offset+len);
+  };
+  views.forEach((_,i)=>bytesOf(i));
+  const used=new Set(); let triangles=0, primitives=0;
+  const getAccessor=i=>{const ac=ref(accessors,i,'accessor');used.add(i);return ac;};
+  for(const m of meshes){
+    if(!Array.isArray(m.primitives))bad('missing mesh primitives');
+    for(const p of m.primitives){
+      primitives++;
+      if(!p.attributes||p.attributes.POSITION===undefined)bad('missing POSITION accessor');
+      Object.values(p.attributes).forEach(getAccessor);
+      for(const target of p.targets||[])Object.values(target).forEach(getAccessor);
+      if(p.material!==undefined)ref(materials,p.material,'material');
+      const count=nat(getAccessor(p.indices??p.attributes.POSITION).count,'accessor count'),mode=p.mode??4;
+      if(mode===4)triangles+=Math.floor(count/3);else if(mode===5||mode===6)triangles+=Math.max(0,count-2);else if(mode<0||mode>6)bad('invalid primitive mode');
+    }
+  }
+  let geometryBytes=0;
+  const components={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT2:4,MAT3:9,MAT4:16}, sizes={5120:1,5121:1,5122:2,5123:2,5125:4,5126:4};
+  for(const i of used){const ac=accessors[i],c=components[ac.type],s=sizes[ac.componentType];if(!c||!s)bad('invalid accessor format');const count=nat(ac.count,'accessor count'),element=c*s;geometryBytes+=count*element;
+    if(ac.bufferView!==undefined){
+      const view=ref(views,ac.bufferView,'accessor bufferView'),offset=nat(ac.byteOffset??0,'accessor offset'),stride=nat(view.byteStride??element,'accessor stride');
+      const matrix=ac.type.startsWith('MAT'),storage=matrix?Math.ceil(Math.sqrt(c)*s/4)*4*Math.sqrt(c):element;
+      if(count&&offset+(count-1)*(view.byteStride??storage)+storage>view.byteLength)bad('accessor out of bounds');
+      if(view.byteStride!==undefined&&stride<storage)bad('accessor stride too small');
+    }else if(!ac.sparse)warn('Accessor without a bufferView; geometry estimate may be incomplete.');}
+  const dims=(b,mime)=>{
+    if(!b)return null;const d=new DataView(b.buffer,b.byteOffset,b.byteLength);
+    if(mime==='image/png'&&b.length>=24&&d.getUint32(0)===0x89504e47&&d.getUint32(4)===0x0d0a1a0a&&d.getUint32(12)===0x49484452)return [d.getUint32(16),d.getUint32(20)];
+    if(mime==='image/jpeg'&&b.length>=4&&d.getUint16(0)===0xffd8){
+      for(let i=2;i+4<=b.length;){if(b[i++]!==255)break;while(b[i]===255)i++;const marker=b[i++];if(marker===0xda||marker===0xd9||i+2>b.length)break;const n=d.getUint16(i);if(n<2||i+n>b.length)break;
+        if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(marker)&&n>=7)return [d.getUint16(i+5),d.getUint16(i+3)];i+=n;}
+    }return null;
+  };
+  cap=Number(cap);if(![512,1024,2048].includes(cap))bad('select a 512, 1024 or 2048 texture cap');
+  let textureBytes=0,after=0,identicalImageBytes=0;const imageViews=new Set();
+  const sources=new Set();textures.forEach(t=>{if(t.source!==undefined){ref(images,t.source,'image');sources.add(t.source);}else warn('Texture source extension unsupported.');});
+  const dimensions=images.map((im,i)=>{
+    const wh=dims(im.bufferView===undefined?null:bytesOf(im.bufferView),im.mimeType);
+    if(!wh||!wh[0]||!wh[1]||wh[0]>65536||wh[1]>65536){warn('Image '+(i+1)+' dimensions unavailable or unsupported.');return {image:i+1,width:null,height:null};}
+    const [width,height]=wh,scale=Math.min(1,cap/Math.max(width,height)),w=Math.max(1,Math.round(width*scale)),h=Math.max(1,Math.round(height*scale));
+    if(sources.has(i)){textureBytes+=width*height*4;after+=w*h*4;
+      const key=im.bufferView+':'+im.mimeType;
+      if(imageViews.has(key))identicalImageBytes+=width*height*4;
+      imageViews.add(key);
+    }
+    return {image:i+1,width,height,previewWidth:w,previewHeight:h};
+  });
+  const jointIds=new Set(),skinDetails=skins.map((s,i)=>{
+    if(!Array.isArray(s.joints))bad('missing skin joints');s.joints.forEach(i=>{ref(nodes,i,'joint');jointIds.add(i);});
+    const root=s.skeleton===undefined?null:ref(nodes,s.skeleton,'skeleton');
+    if(s.inverseBindMatrices!==undefined)ref(accessors,s.inverseBindMatrices,'inverse bind matrices');
+    return {name:String(s.name??'Skin '+(i+1)),joints:s.joints.length,root:root?String(root.name??'Node '+s.skeleton):null};
+  });
+  const animationDetails=animations.map((a,i)=>{
+    if(!Array.isArray(a.channels)||!Array.isArray(a.samplers))bad('invalid animation');
+    let start=Infinity,end=-Infinity;
+    for(const s of a.samplers){
+      const input=ref(accessors,s.input,'animation input'),output=ref(accessors,s.output,'animation output');
+      if(Number.isFinite(input.min?.[0])&&Number.isFinite(input.max?.[0])){start=Math.min(start,input.min[0]);end=Math.max(end,input.max[0]);}
+    }
+    for(const c of a.channels){ref(a.samplers,c.sampler,'animation sampler');if(c.target?.node!==undefined)ref(nodes,c.target.node,'animation target');}
+    return {name:String(a.name??'Animation '+(i+1)),channels:a.channels.length,durationSeconds:Number.isFinite(start)&&Number.isFinite(end)&&end>=start?end-start:null};
+  });
+  return {fileBytes:a.length,triangles,meshes:meshes.length,primitives,materials:materials.length,textures:textures.length,dimensions,geometryBytes,textureBytes,skins:skins.length,joints:jointIds.size,animations:animations.length,skinDetails,animationDetails,animationChannels:animations.reduce((n,x)=>n+(x.channels||[]).length,0),warnings,preview:{cap,geometryBytes,textureBytes:after,identicalImageBytes,triangles,fileBytes:null}};
+}
+/* GLB INSPECTOR END */
+function openGLBInspector(){
+  openSheet('GLB inspector','glb-inspector',b=>{
+    b.append(h('div',{class:'hint'},'Inspect a local GLB 2.0 file. Nothing is uploaded or modified.'));
+    const input=h('input',{type:'file',accept:'.glb,model/gltf-binary','aria-label':'Choose GLB file',style:'max-width:100%'});
+    const cap=h('select',{'aria-label':'Texture size target'},...([512,1024,2048].map(n=>h('option',{value:n,...(n===1024?{selected:''}:{})},n+' px'))));
+    const out=h('div',{'aria-live':'polite',style:'overflow-wrap:anywhere'});let bytes=null,version=0;
+    b.append(input,row('Texture size target',cap),out);
+    const fmt=n=>n.toLocaleString()+' bytes';
+    const render=()=>{
+      out.replaceChildren();if(!bytes)return;
+      try{
+        const m=inspectGLB(bytes,Number(cap.value)),p=m.preview;
+        out.append(h('h3',{},'Source metrics'),h('div',{class:'hint'},'File: '+fmt(m.fileBytes)+' · '+m.triangles+' triangles · '+m.meshes+' meshes · '+m.materials+' materials · '+m.textures+' textures'),
+          h('div',{class:'hint'},m.skins+' skins · '+m.joints+' unique joints · '+m.animations+' animations · '+m.animationChannels+' channels'));
+        m.skinDetails.forEach(s=>out.append(h('div',{class:'hint'},s.name+': '+s.joints+' joints'+(s.root?' · root '+s.root:''))));
+        m.animationDetails.forEach(a=>out.append(h('div',{class:'hint'},a.name+': '+a.channels+' channels'+(a.durationSeconds===null?'':' · '+a.durationSeconds.toFixed(2)+' s (metadata)'))));
+        const metric=(name,x,y)=>out.append(h('div',{class:'hint'},name+': '+fmt(x)+' → '+fmt(y)));
+        out.append(h('h3',{},'Mobile optimization preview (estimate only)'),h('div',{class:'hint'},'Geometry and rig stay unchanged; texture downscaling may reduce detail. Review appearance before any conversion. Original file remains untouched.'),
+          h('div',{class:'hint'},'Triangles: '+m.triangles+' → '+p.triangles+' · File bytes after: unknown (no file generated).'));
+        metric('Decoded mesh attributes and indices',m.geometryBytes,p.geometryBytes);metric('Decoded RGBA textures (base levels)',m.textureBytes,p.textureBytes);
+        metric('Potential lossless image reuse (original resolution)',m.textureBytes,m.textureBytes-p.identicalImageBytes);
+        out.append(h('div',{class:'hint'},'Image reuse estimate counts only identical embedded image references; actual GPU sharing depends on the renderer.'));
+        m.dimensions.forEach(d=>out.append(h('div',{class:'hint'},'Image '+d.image+': '+(d.width===null?'unknown':d.width+' × '+d.height+' → '+d.previewWidth+' × '+d.previewHeight))));
+        out.append(h('div',{class:'hint'},'Estimates exclude mipmaps, animation buffers, GPU padding and runtime overhead.'));
+        m.warnings.forEach(w=>out.append(h('div',{class:'cloudnote'},w)));
+      }catch(e){out.append(h('div',{class:'cloudnote'},e.message));}
+    };
+    cap.onchange=render;
+    input.onchange=async()=>{
+      const token=++version;bytes=null;out.replaceChildren();const file=input.files[0];if(!file)return;
+      if(!/\.glb$/i.test(file.name)||file.size>128*1024*1024){out.append(h('div',{class:'cloudnote'},'Choose a .glb file up to 128 MiB. Other files are unsupported.'));return;}
+      out.textContent='Reading local GLB…';
+      try{const data=await file.arrayBuffer();if(token!==version)return;bytes=data;render();}catch(e){if(token===version)out.textContent='Could not read this file.';}
+    };
+  });
+}
+
 function openMenu(){
   openSheet('Menu','menu',b=>{
     const g=h('div',{class:'grid2'});
+    g.append(h('button',{onclick:openGLBInspector},'GLB inspector'));
     g.append(h('button',{onclick:openNew},'＋ New canvas'));
     g.append(h('button',{onclick:openCanvas},'⚙ Canvas settings'));
     g.append(h('button',{onclick:openResize},'⤢ Resize (all sizes)'));
@@ -2717,6 +2855,7 @@ async function forgeQueue(opts){
 }
 /* ---------- Foxboard command API: every feature, scriptable (used by Claude via tools/claude/fb.js) ---------- */
 const API_DOC={
+  inspectGLB:"inspectGLB(Uint8Array | ArrayBuffer, textureCap=1024) -> read-only GLB metrics and mobile estimates",
   help:'help() -> this list. Coordinates are canvas pixels; every change is undoable.',
   newDoc:'newDoc({w,h,pixel,name,bg}) -> starts a fresh canvas',
   load:'load(doc) -> replaces the canvas with a Foxboard doc JSON',
@@ -2769,6 +2908,7 @@ function apiSet(o,p){
   if(o.el&&'el' in p){ o.src=elementSrc(o.el.n,o.el.c); getImg(o.src); }
 }
 const Foxboard={
+  inspectGLB,
   version:2,
   help(){ return JSON.parse(JSON.stringify(API_DOC)); },
   newDoc(p){ p=p||{}; endEdit(); if(drawMode) setDrawMode(false); if(magic) endMagic(); beginEdit(); doc=newDoc(p.w||1080,p.h||1080,!!p.pixel,p.name||'Untitled'); if(p.bg!==undefined) doc.bg=p.bg; selId=null; multi.clear(); endEdit(); refreshUI(); renderPages(); fit(); return true; },

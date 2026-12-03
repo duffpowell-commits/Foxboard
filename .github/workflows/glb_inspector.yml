@@ -1,0 +1,33 @@
+name: GLB inspector tests (artifact only)
+on:
+  pull_request:
+    paths:
+      - index.html
+      - site/**
+      - tests/test_glb_*.py
+      - .github/workflows/glb_inspector.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspector:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: python -m pip install playwright==1.62.0
+      - run: python -m playwright install --with-deps chromium webkit
+      - run: python tests/test_glb_inspector.py
+      - run: BROWSER=chromium SHOT_DIR=shots python tests/test_glb_phone.py
+      - run: BROWSER=webkit SHOT_DIR=shots python tests/test_glb_phone.py
+      - run: python tests/test_site.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glb-inspector-phone-screenshots
+          path: shots/
