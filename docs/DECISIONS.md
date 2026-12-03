@@ -1,5 +1,11 @@
 # Decisions
 
+## 2026-12-03
+
+### GLB inspector is read-only
+
+FOXBOARD-001 keeps the original GLB and legacy 2D document untouched. Mobile estimates separate on-disk file length from decoded mesh and texture storage. Image reference reuse is a lossless candidate; optional texture size reductions are hypothetical and require a visual review before any later conversion. No renderer, external dependency, network transfer, or destructive optimization is included.
+
 ## 2026-11-21 (America/Chicago)
 
 ### Style reference on Forge is a style-board workaround, not IP-Adapter

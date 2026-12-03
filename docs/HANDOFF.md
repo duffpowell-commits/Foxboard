@@ -5,6 +5,15 @@ for another ai to build where you stop". Update this file in every code PR. The 
 of every feature are in `CLAUDE.md` (its rules are rule-locked: changing them needs Duff's `duff-ok` label). History and
 why: `docs/DECISIONS.md`. Outbox delivery: `SWEEP.md`.
 
+## FOXBOARD-001 — 2026-12-03 (issue #18, Codex)
+
+- Base main: `0de1464008b7c39213468e32e0390f0ad9db636c`; isolated branch `codex/foxboard-001-glb-inspector`; task lease `AI-nexus:lock/FOXBOARD-001`. Spa Day checkpoint unchanged.
+- Menu → GLB inspector accepts a local GLB 2.0 (up to 128 MiB); measures mesh-definition triangles, mesh/material/texture counts, image dimensions, skin/joint/root and animation channel/duration metadata. API: `Foxboard.inspectGLB(bytes, cap)`. No asset is uploaded, converted, saved or injected into the 2D document.
+- Mobile preview shows estimated base-level RGBA and mesh attribute/index storage, lossless identical embedded-image-reference reuse potential and optional hypothetical texture caps (512/1024/2048). File bytes after are unknown because no output is created. Resizing is not guaranteed visually equivalent. Renderer allocation, compression, mipmaps, sparse/extended formats and animation runtime memory are not modeled. PNG/JPEG header dimensions only; external resources and unsupported glTF extensions are warned about. This is an inspector, not a complete glTF validator or 3D renderer.
+- New deterministic generic rigged/unrigged tests and 390px Chromium local-file, malformed-file, no canvas mutation and legacy export test passed; regression tests seen failing before implementation. WebKit local launch is unavailable (GTK4, graphene, harfbuzz-icu, manette, hyphen, GLESv2 missing); artifact-only PR workflow installs browser dependencies and uploads screenshots, never publishes.
+- Full repository check attempted (Chromium and WebKit): all existing Chromium scripts except the mixed-engine `test_site.py` completed with exit 0 (creative 49/49, runner 7/7, pipeline 28/28, etc.). The suite overlapped a deliberate RED inspector assertion; its subsequent final rerun printed `GLB fixture checks PASS` / `OK` and the final mobile test printed `GLB PHONE PASS`. The separate site run passed all five Chromium checks including actual PNG download and no page errors, then stopped at missing WebKit libraries before the loader checks. Ten WebKit scripts could not launch. Eleven 390px legacy Chromium screenshots and the new inspector screenshot were inspected. This is not a full-suite green claim.
+- Independent review and exact-head CI remain required. No release, artifact republish, CDN purge, paid services, changes to protected rules, or main merge authorized.
+
 ## Current state (checked 2026-11-26)
 - What it is: a single-file phone art app (`index.html`, inline CSS/JS) plus **Forge**, free FLUX image
   rendering on GitHub runners (`forge/`, `.github/workflows/forge.yml`). It is the default home for all
