@@ -114,6 +114,9 @@ nav button.on{background:rgba(240,160,64,.12);color:var(--amber);border-color:rg
 .floatbar button{border-color:#2b3c58;box-shadow:0 4px 14px rgba(0,0,0,.35)}
 #sheet{background:linear-gradient(180deg,#152035,#111a2b 40%);border-top:1px solid rgba(240,160,64,.35);box-shadow:0 -14px 40px rgba(0,0,0,.6)}
 #sheet::before{content:'';display:block;width:42px;height:4px;border-radius:2px;background:#33445f;margin:7px auto 0}
+#sheet[data-kind="glb-inspector"] #shClose{background:var(--amber);color:#15100a;border-color:var(--amber);font-weight:700}
+#sheet[data-kind="glb-inspector"] input[type=file]{font:inherit;color:var(--text);max-width:100%;min-height:44px}
+#sheet[data-kind="glb-inspector"] input[type=file]::file-selector-button{font:inherit;color:var(--text);background:var(--panel2);border:1px solid #62718a;border-radius:10px;min-height:44px;padding:8px 12px;margin-right:8px;cursor:pointer}
 #sheet .sh-head h3{font-family:Cinzel,Georgia,serif;font-weight:700;letter-spacing:.05em;font-size:17px;color:#eef1f4}
 .sh-body h4{font-family:Cinzel,Georgia,serif;letter-spacing:.05em;color:var(--amber);font-weight:600;font-size:13px;text-transform:uppercase;border-top:1px solid #22314a;padding-top:10px}
 .row>label{color:#93a2b8}
@@ -1003,7 +1006,7 @@ $('#plFps').addEventListener('input',e=>{ doc.fps=+e.target.value; $('#plFpsLbl'
 $('#plClose').onclick=()=>{ clearTimeout(playT); $('#player').classList.remove('open'); };
 
 /* ---------- sheet ---------- */
-function openSheet(title,kind,build){ curSheet=kind; $('#shTitle').textContent=title; const b=$('#shBody'); b.innerHTML='';
+function openSheet(title,kind,build){ curSheet=kind; $('#sheet').dataset.kind=kind; $('#shTitle').textContent=title; const b=$('#shBody'); b.innerHTML='';
   if(!window.claude&&['ai','aiexpand','magicedit','library','send'].includes(kind)) b.append(h('div',{class:'cloudnote'},'🦊 This part runs on Claude, so it works when Foxboard is opened inside the Claude app. Everything else (drawing, layers, elements, magic eraser, expand, export) works right here.'));
   build(b); b.scrollTop=0; $('#sheet').classList.add('open'); $('#scrim').classList.add('open'); }
 function closeSheet(){ endEdit(); if(curSheet==='bible'&&pendingBible) applyBible(pendingBible); $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); draw(); }
