@@ -4889,7 +4889,27 @@ function openTextureStudio(job){
 async function mountTextureStudio(body,status,job){
   let active=true;
   let cleanup=()=>{};
-  closeTextureStudio=()=>{ active=false; cleanup(); closeTextureStudio=null; };
+  let painted=false;
+  const keep=h('button',{type:'button',autofocus:'',style:'min-height:44px'},'Keep editing');
+  const discard=h('button',{type:'button',style:'min-height:44px'},'Discard working copy');
+  const choice=h('dialog',{'aria-labelledby':'paint-close-title'},
+    h('h3',{id:'paint-close-title'},'Close painted working copy?'),
+    h('p',{},'Keep editing to return to your model and export it. Discard closes this working copy. Your original and any exported files stay intact.'),
+    keep,discard);
+  body.append(choice);
+  keep.onclick=()=>choice.close();
+  closeTextureStudio=retry=>{
+    if(painted){
+      if(!choice.open){
+        discard.onclick=()=>{ choice.close(); painted=false; retry(); };
+        choice.showModal();
+        keep.focus();
+      }
+      return false;
+    }
+    active=false; cleanup(); closeTextureStudio=null;
+    return true;
+  };
   const T=loadTextureRenderer();
   const {GLTFLoader,GLTFExporter,OrbitControls,RoomEnvironment}=T;
   let renderer;
@@ -5023,6 +5043,7 @@ async function mountTextureStudio(body,status,job){
     materials=[...new Set(meshes.flatMap(mesh=>[mesh.material].flat()))];
     retiredTextures=new Set();
     undo=[];
+    painted=false;
     name=label;
     slot.replaceChildren(...materials.map((m,i)=>h('option',{value:i},m.name||`Material ${i+1}`)));
     scene.add(asset.scene);
@@ -5163,11 +5184,12 @@ async function mountTextureStudio(body,status,job){
     const texture=editableMap(material), canvas=texture.image;
     const ctx=canvas.getContext('2d');
     if(!drawing.snapshot){
-      drawing.snapshot={material,texture,pixels:ctx.getImageData(0,0,canvas.width,canvas.height)};
+      drawing.snapshot={material,texture,previouslyPainted:painted,pixels:ctx.getImageData(0,0,canvas.width,canvas.height)};
     }
     const uv=coords.clone();
     texture.updateMatrix();
     texture.transformUv(uv);
+    painted=true;
     ctx.fillStyle=color.value;
     ctx.beginPath();
     ctx.arc(uv.x*canvas.width,uv.y*canvas.height,Number(size.value),0,Math.PI*2);
@@ -5201,7 +5223,8 @@ async function mountTextureStudio(body,status,job){
     refresh();
   });
   undoButton.onclick=()=>{
-    const {texture,pixels}=undo.pop();
+    const {texture,pixels,previouslyPainted}=undo.pop();
+    painted=previouslyPainted;
     texture.image.getContext('2d').putImageData(pixels,0,0);
     texture.needsUpdate=true;
     refresh();
@@ -5233,10 +5256,10 @@ async function mountTextureStudio(body,status,job){
 }
 
 /* ---------- sheet ---------- */
-function openSheet(title,kind,build){ closeTextureStudio?.(); curSheet=kind; $('#shTitle').textContent=title; const b=$('#shBody'); b.innerHTML='';
+function openSheet(title,kind,build){ if(closeTextureStudio?.(()=>openSheet(title,kind,build))===false) return; curSheet=kind; $('#shTitle').textContent=title; const b=$('#shBody'); b.innerHTML='';
   if(!window.claude&&['ai','aiexpand','magicedit','library','send'].includes(kind)) b.append(h('div',{class:'cloudnote'},'🦊 This part runs on Claude, so it works when Foxboard is opened inside the Claude app. Everything else (drawing, layers, elements, magic eraser, expand, export) works right here.'));
   build(b); b.scrollTop=0; $('#sheet').classList.add('open'); $('#scrim').classList.add('open'); }
-function closeSheet(){ closeTextureStudio?.(); endEdit(); if(curSheet==='bible'&&pendingBible) applyBible(pendingBible); $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); draw(); }
+function closeSheet(){ if(closeTextureStudio?.(closeSheet)===false) return; endEdit(); if(curSheet==='bible'&&pendingBible) applyBible(pendingBible); $('#sheet').classList.remove('open'); $('#scrim').classList.remove('open'); draw(); }
 $('#shClose').onclick=closeSheet; $('#scrim').onclick=closeSheet;
 function h(tag,attrs,...kids){ const el=document.createElement(tag); for(const k in attrs||{}){ if(k.startsWith('on')) el.addEventListener(k.slice(2),attrs[k]); else el.setAttribute(k,attrs[k]); } for(const c of kids) el.append(c); return el; }
 function longPress(el,fn,ms){ let t=null; const stop=()=>clearTimeout(t);

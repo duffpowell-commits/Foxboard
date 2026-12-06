@@ -66,6 +66,17 @@ with sync_playwright() as p:
             page.get_by_role("button", name=label, exact=True).tap()
         return download_event.value.path().read_bytes()
 
+    painted_png = download("Save base color PNG")
+    for dismiss in ("scrim", "Done"):
+        if dismiss == "scrim":
+            page.touchscreen.tap(8, 8)
+        else:
+            page.locator("#shClose").tap()
+        dialog = page.get_by_role("dialog", name="Close painted working copy?")
+        assert dialog.is_visible()
+        dialog.get_by_role("button", name="Keep editing").tap()
+        assert download("Save base color PNG") == painted_png
+    painted_glb = download("Export textured GLB")
     with Image.open(io.BytesIO(download("Save base color PNG"))) as texture:
         assert len(texture.getcolors()) > 1
     page.get_by_role("button", name="Undo stroke").tap()
@@ -91,6 +102,20 @@ with sync_playwright() as p:
     )
     page.get_by_text("round-trip · 1 material", exact=True).wait_for()
     page.locator("#shClose").tap()
+    page.evaluate("Foxboard.textureStudio()")
+    page.get_by_label("Open GLB").set_input_files(
+        {"name":"painted.glb","mimeType":"model/gltf-binary","buffer":painted_glb})
+    page.get_by_text("painted · 1 material", exact=True).wait_for()
+    with Image.open(io.BytesIO(painted_png)) as expected, Image.open(io.BytesIO(download("Save base color PNG"))) as actual:
+        assert actual.convert("RGB").tobytes() == expected.convert("RGB").tobytes()
+    page.get_by_label("Interaction").select_option("paint")
+    preview.tap(position={"x":box["width"]/2,"y":box["height"]*y})
+    page.locator("#shClose").tap()
+    page.get_by_role("button",name="Discard working copy").tap()
+    assert "open" not in page.locator("#sheet").get_attribute("class").split()
+    page.evaluate("Foxboard.textureStudio()")
+    page.get_by_text("Open a GLB to start texturing.").wait_for()
+    assert page.get_by_role("button",name="Undo stroke").is_disabled()
     assert model.read_bytes() == original
     assert page.evaluate("Foxboard.doc()") == document_before
     assert not errors, errors

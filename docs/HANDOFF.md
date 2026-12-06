@@ -49,3 +49,7 @@ why: `docs/DECISIONS.md`. Outbox delivery: `SWEEP.md`.
 ### T-035 • isolated Texture Studio candidate
 
 Reconciles #10 at 2d979b3 with main 0de1464. The renderer and its MIT notice are embedded in the HTML from the pinned build inputs in tools/texture-studio. Rebuild instructions are in README.md. A local original UV quad exercises material imports, touch paint/undo, preview PNG and embedded GLB reimport at 390 × 820 through the root page and the hosted loader. The test also compares the source fixture and editor document before and after. Separate #19 stays independently owned. Its sheet-kind assignment and #10’s renderer cleanup must both survive any future reconciliation of openSheet. Independent review and physical-device usability remain open.
+
+### T-036 • painted working copy on sheet dismissal
+
+Based on frozen #20 at 1bd17ef. Scrim, Done and sheet replacement now offer Keep editing or Discard working copy after a paint stroke. A GLB download preserves the open working copy. The touch regression checks retained PNG pixels, reimported painted GLB pixels, explicit discard, source GLB bytes and the editor document. The Texture Studio Actions trigger remains scoped to the T-035 branch.
