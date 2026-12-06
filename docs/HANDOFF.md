@@ -45,3 +45,7 @@ why: `docs/DECISIONS.md`. Outbox delivery: `SWEEP.md`.
 
 ## Log (newest first)
 - 2026-11-26 Claude: wrote this file (handoff refresh across every project). No code changed.
+
+### T-039 • Stage 1 character references
+
+Open Menu → Character references or call Foxboard.referenceWorkbench(). Separate original fixtures exercise all three imports, overlay masking, opacity, guides, exported metadata and reopening without changes to the editor document. The branch-scoped reference-workbench CI exercises the root page and the host-loader path on 360×640 and 390×844 Chromium touch contexts. Physical-phone and independent review remain open.

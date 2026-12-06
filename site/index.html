@@ -141,6 +141,7 @@ input[type=color]{border:1px solid var(--line);border-radius:10px;background:var
 .elgrid img{width:44px;height:44px}
 .elgrid small{font-size:10px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .chips{display:flex;flex-wrap:wrap;gap:5px}.chips button{min-height:34px;padding:3px 8px;font-size:13px}
+#sheet:has(#referenceWorkbench){max-height:95vh}
 </style>
 </head>
 <body>
@@ -1180,11 +1181,95 @@ function openCanvas(){
     b.append(h('div',{class:'hint'},'Crisp pixels keeps edges sharp and snaps to whole pixels. Grid shows at 600%+ zoom.'));
   });
 }
+let referenceWorkbench;
+function openReferenceWorkbench(){
+  openSheet('Character references','references',body=>{
+    if(!referenceWorkbench) referenceWorkbench=createReferenceWorkbench();
+    body.append(referenceWorkbench);
+  });
+}
+function createReferenceWorkbench(){
+  const host=document.createElement('div');
+  host.id='referenceWorkbench';
+  const root=host.attachShadow({mode:'open'});
+  root.innerHTML=`<style>
+*{box-sizing:border-box}:host{display:block;margin:0;background:#111721;color:#f1e7d5;font:16px/1.4 system-ui,sans-serif}main{max-width:680px;margin:auto;padding:8px}h1{font:normal clamp(28px,6vw,40px)/1.1 Georgia,serif;margin:4px 0 16px}button,select,.file{background:#243140;color:inherit;border:1px solid #637078;border-radius:7px;font:inherit;min-height:44px;padding:8px 12px}nav,.row,.actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap}nav button{flex:1}button[aria-pressed=true]{border-color:#ffb76b;background:#4b352a;color:#ffe1b6}canvas{display:block;width:100%;height:auto;background:#1b2832;border-radius:10px;margin:10px 0}fieldset{border:0;padding:0;margin:12px 0}label{display:inline-flex;align-items:center;gap:6px;min-height:44px}input[type=range]{min-height:44px;min-width:85px;flex:1;accent-color:#edaa62}input[type=checkbox]{width:19px;height:19px;accent-color:#edaa62}.range{display:flex}.range output{min-width:3em;text-align:right}button,.file,select{cursor:pointer}.file{position:relative;overflow:hidden;background:#edaa62;color:#211c1b;font-weight:650}.file input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}.file:focus-within,button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid #93d7ea}#status{color:#c9d4d7;min-height:1.5em;margin:8px 0}#filename{overflow-wrap:anywhere}.actions{margin-top:8px}small{color:#b8c7cd}
+</style><main><nav aria-label="Reference view"></nav><canvas width="640" height="580" aria-label="Reference comparison in a fixed frame"></canvas>
+<div class="row"><label class="file"><span id="uploadLabel"></span><input id="file" type="file" accept="image/png,image/jpeg,image/webp"></label><small id="filename"></small></div>
+<fieldset><div class="row"><label>Silhouette <select id="overlay"><option value="">Off</option></select></label><label><input type="checkbox" id="guides" checked> Guides</label></div><label class="range">Opacity <input id="opacity" type="range" min="0" max="100" value="45"><output id="value">45%</output></label></fieldset>
+<div class="actions"><button id="save">Export metadata</button></div><p role="status" id="status">Choose a reference image to begin.</p></main>
+`;
+
+const el=id=>root.getElementById(id), views=['Front','Side','Back'], refs={}, requests={};
+const canvas=root.querySelector('canvas'),ctx=canvas.getContext('2d');
+const frame={width:640,height:580,inset:46,fit:'contain',anchor:'bottom-center'};
+let active='Front',revision=0;
+for(const view of views){
+ const button=document.createElement('button');button.textContent=view;button.onclick=()=>{if(active!==view){active=view;revision++;el("status").textContent="";draw()}};root.querySelector('nav').append(button);
+ const option=new Option(view,view);el('overlay').add(option);
+}
+function placed(image){
+ const scale=Math.min((frame.width-2*frame.inset)/image.width,(frame.height-2*frame.inset)/image.height);
+ const w=image.width*scale,h=image.height*scale;
+ return [(frame.width-w)/2,frame.height-frame.inset-h,w,h];
+}
+function draw(){
+ ctx.fillStyle='#1b2832';ctx.fillRect(0,0,640,580);
+ for(const button of root.querySelectorAll('nav button'))button.setAttribute('aria-pressed',String(button.textContent===active));
+ const ref=refs[active],ghost=refs[el('overlay').value];
+ el('uploadLabel').textContent=(ref?'Replace ':'Load ')+active.toLowerCase();
+ el('file').setAttribute('aria-label',el('uploadLabel').textContent);
+ el('filename').textContent=ref?ref.meta.file:'No image loaded';
+ if(ref)ctx.drawImage(ref.image,...placed(ref.image));
+ if(ghost){ctx.globalAlpha=Number(el('opacity').value)/100;ctx.drawImage(ghost.mask,...placed(ghost.image));ctx.globalAlpha=1}
+ el('value').textContent=el('opacity').value+'%';
+ if(el('guides').checked){
+  ctx.save();ctx.strokeStyle='#a8bfc4';ctx.globalAlpha=.6;ctx.setLineDash([7,6]);ctx.lineWidth=1;
+  for(const y of [46,168,290,412,534]){ctx.beginPath();ctx.moveTo(16,y);ctx.lineTo(624,y);ctx.stroke()}
+  ctx.beginPath();ctx.moveTo(320,16);ctx.lineTo(320,564);ctx.stroke();ctx.restore();
+ }
+}
+function silhouette(image){
+ const mask=document.createElement('canvas'),scale=Math.min(1,720/Math.max(image.width,image.height));
+ mask.width=Math.max(1,Math.round(image.width*scale));mask.height=Math.max(1,Math.round(image.height*scale));
+ const c=mask.getContext('2d');c.drawImage(image,0,0,mask.width,mask.height);
+ const pixels=c.getImageData(0,0,mask.width,mask.height),d=pixels.data;
+ // Preserve supplied alpha. For opaque artwork, remove the flat border-connected background.
+ let transparent=false;for(let i=3;i<d.length;i+=4)if(d[i]<240){transparent=true;break}
+ if(!transparent){
+  const w=mask.width,h=mask.height,seen=new Uint8Array(w*h),q=new Int32Array(w*h);let head=0,tail=0;
+  const bg=[d[0],d[1],d[2]];
+  function add(i){if(seen[i])return;seen[i]=1;const k=i*4;if(bg.every((v,j)=>Math.abs(d[k+j]-v)<24)){q[tail++]=i;d[k+3]=0}}
+  for(let x=0;x<w;x++){add(x);add((h-1)*w+x)}for(let y=0;y<h;y++){add(y*w);add(y*w+w-1)}
+  while(head<tail){const i=q[head++],x=i%w;if(x)add(i-1);if(x<w-1)add(i+1);if(i>=w)add(i-w);if(i+w<w*h)add(i+w)}
+ }
+ for(let i=0;i<d.length;i+=4){d[i]=99;d[i+1]=218;d[i+2]=221}c.putImageData(pixels,0,0);return mask;
+}
+el('file').onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;e.target.value='';
+ const view=active,token=Symbol();requests[view]=token;
+ let image;try{
+  image=await createImageBitmap(file);const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
+  if(requests[view]!==token){image.close();return}
+  const mask=silhouette(image),meta={file:file.name,width:image.width,height:image.height,sha256:Array.from(new Uint8Array(digest),n=>n.toString(16).padStart(2,'0')).join('')};
+  refs[view]?.image.close();refs[view]={image,mask,meta};revision++;
+  el('status').textContent=view+' reference loaded.';draw();
+ }catch{image?.close();if(requests[view]===token)el('status').textContent='Image could not be loaded. Try PNG, JPEG or WebP.'}
+};
+for(const id of ['overlay','guides','opacity'])el(id).oninput=()=>{revision++;draw()};
+el('save').onclick=()=>{
+ const metadata={schemaVersion:1,revision,frame,views:Object.fromEntries(views.map(v=>[v,refs[v]?.meta??null])),display:{view:active,silhouette:el('overlay').value||null,opacity:Number(el('opacity').value)/100,guides:el('guides').checked}};
+ const url=URL.createObjectURL(new Blob([JSON.stringify(metadata,null,2)],{type:'application/json'})),a=document.createElement('a');
+ a.href=url;a.download='character-references-r'+revision+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+};draw();
+  return host;
+}
 function openMenu(){
   openSheet('Menu','menu',b=>{
     const g=h('div',{class:'grid2'});
     g.append(h('button',{onclick:openNew},'＋ New canvas'));
     g.append(h('button',{onclick:openCanvas},'⚙ Canvas settings'));
+    g.append(h('button',{onclick:openReferenceWorkbench},'Character references'));
     g.append(h('button',{onclick:openResize},'⤢ Resize (all sizes)'));
     g.append(h('button',{onclick:saveProject},'💾 Save project file'));
     g.append(h('button',{onclick:()=>$('#fileProj').click()},'📂 Open project file'));
@@ -2749,6 +2834,7 @@ const API_DOC={
   render:'render(scale=1, page=current) -> PNG data URL', renderCanvas:'renderCanvas(scale,page) -> canvas',
   exportFile:'exportFile(kind, opts) -> Promise<Blob>. kind: png | jpg | gif | sheet | pdf | video. opts: {scale, page, cols, pad, loops}',
   forge:'forge({prompt, mode:"new"|"sketch"|"edit"|"expand"|"upscale"|"bg", id?, mask?, w,h,n, seed?, tile?, strength?, refCanvas|refSrc?, refStrength?}) -> Promise<jobId>. sketch: img2img from image id (or the whole frame when no id); strength 0.3-0.95 (default 0.87), lower = closer; a flat sketch needs >=0.75 or it stays flat. tile: seamless. seed: lock it to repeat a picture. bg: new background behind a cut-out id. refCanvas/refSrc: style-board workaround for a new subject (not IP-Adapter; FLUX.1-schnell has no style encoder); refStrength 0.15-0.85 default 0.55. game:"lethemoor"|"duffquest" (+ name?): the runner also drops each finished take into that game repo\'s grok_art/<date>-foxboard/<name>-<k>.png (needs the GAME_PUSH_TOKEN secret; result in forge/results/<id>/<k>.sent.json). init on mode new switches to sketch. AI on free GitHub runners (~5-15 min, public). Needs the GitHub connector in the app; Claude can also queue with art_loop.py or git. Jobs must land on main to render. Use mode 3d with an image id for a public textured GLB draft.',
+  referenceWorkbench:'referenceWorkbench() opens the character reference workbench',
   meshStatus:'meshStatus(jobId) -> checks the 3D job and returns its local status and meshReady flag',
   forgeFiles:'forgeFiles(same opts as forge) -> {jid, files:{repoPath: content}, local}: the job files without sending (Claude commits them with git)',
   vary:'vary(jobId, k, "subtle"|"strong") -> Promise<jobId>. Variations of one Forge take (same prompt, seed kept)',
@@ -2849,6 +2935,7 @@ const Foxboard={
   tilePreview(id,r){ return tileCanvas(apiObj(id),r||3).toDataURL('image/png'); }, sticker(id,o){ sticker(apiObj(id),o); return true; },
   petSheet(id,o){ return petSheet(apiObj(id)).toDataURL('image/png'); }, petFiles(id,o){ return petFiles(apiObj(id),o||{}); },
   async newBackground(id,o){ return await newBackground(apiObj(id),o); }, compare(id){ return compareBelow(apiObj(id)); },
+  referenceWorkbench(){ openReferenceWorkbench(); },
   async meshStatus(jid){
     const job=forgeJobs.find(j=>j.mode==='3d'&&j.id===jid);
     if(!job) throw new Error('No 3D job with that ID on this phone');
