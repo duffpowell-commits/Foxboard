@@ -4890,13 +4890,17 @@ async function mountTextureStudio(body,status,job){
     keep,discard);
   body.append(choice);
   keep.onclick=()=>choice.close();
+  choice.onclose=()=>{ if(!choice.open) discard.onclick=null; };
+  const askDiscard=(title,action)=>{
+    if(choice.open) return;
+    choice.querySelector('h3').textContent=title;
+    discard.onclick=()=>{ choice.close(); action(); };
+    choice.showModal();
+    keep.focus();
+  };
   closeTextureStudio=retry=>{
     if(painted){
-      if(!choice.open){
-        discard.onclick=()=>{ choice.close(); painted=false; retry(); };
-        choice.showModal();
-        keep.focus();
-      }
+      askDiscard('Close painted working copy?',()=>{ painted=false; retry(); });
       return false;
     }
     active=false; cleanup(); closeTextureStudio=null;
@@ -5064,7 +5068,9 @@ async function mountTextureStudio(body,status,job){
     const file=modelFile.files[0];
     if(!file) return;
     modelFile.value='';
-    runLoad(()=>file.arrayBuffer(),file.name.replace(/\.glb$/i,''));
+    const replace=()=>runLoad(()=>file.arrayBuffer(),file.name.replace(/\.glb$/i,''));
+    if(painted) askDiscard('Replace painted working copy?',replace);
+    else replace();
   };
   function setMap(material,key,texture){
     const previous=material[key];
@@ -5176,6 +5182,8 @@ async function mountTextureStudio(body,status,job){
     const texture=editableMap(material), canvas=texture.image;
     const ctx=canvas.getContext('2d');
     if(!drawing.snapshot){
+      // A stroke made while a replacement is parsing supersedes that request.
+      loadVersion++;
       drawing.snapshot={material,texture,previouslyPainted:painted,pixels:ctx.getImageData(0,0,canvas.width,canvas.height)};
     }
     const uv=coords.clone();

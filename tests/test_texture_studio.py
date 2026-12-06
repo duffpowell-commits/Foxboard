@@ -66,7 +66,34 @@ with sync_playwright() as p:
             page.get_by_role("button", name=label, exact=True).tap()
         return download_event.value.path().read_bytes()
 
+    def choose_model(path):
+        with page.expect_file_chooser() as picker:
+            page.get_by_label("Open GLB").tap()
+        picker.value.set_files(path)
+
+    # Give the replacement distinct geometry by shrinking its positive X edge.
+    replacement = bytearray(original)
+    json_size = struct.unpack_from("<I", replacement, 12)[0]
+    binary = 28 + json_size
+    struct.pack_into("<f", replacement, binary + 12, 0.75)
+    struct.pack_into("<f", replacement, binary + 24, 0.75)
+    import tempfile
+    temporary = tempfile.TemporaryDirectory()
+    other = Path(temporary.name) / "second.glb"
+    other.write_bytes(replacement)
     painted_png = download("Save base color PNG")
+    choose_model(other)
+    replacement_dialog = page.get_by_role("dialog", name="Replace painted working copy?")
+    replacement_dialog.get_by_role("button",name="Keep editing").tap()
+    assert download("Save base color PNG") == painted_png
+    assert page.get_by_role("button",name="Undo stroke").is_enabled()
+    choose_model(other)
+    page.keyboard.press("Escape")
+    assert download("Save base color PNG") == painted_png
+    choose_model({"name":"broken.glb","mimeType":"model/gltf-binary","buffer":b"bad"})
+    replacement_dialog.get_by_role("button",name="Discard working copy").tap()
+    page.get_by_text("Choose a self-contained glTF 2.0 GLB.").wait_for()
+    assert download("Save base color PNG") == painted_png
     for dismiss in ("scrim", "Done"):
         if dismiss == "scrim":
             page.touchscreen.tap(8, 8)
@@ -108,6 +135,15 @@ with sync_playwright() as p:
     page.get_by_text("painted · 1 material", exact=True).wait_for()
     with Image.open(io.BytesIO(painted_png)) as expected, Image.open(io.BytesIO(download("Save base color PNG"))) as actual:
         assert actual.convert("RGB").tobytes() == expected.convert("RGB").tobytes()
+    page.get_by_label("Interaction").select_option("paint")
+    preview.tap(position={"x":box["width"]/2,"y":box["height"]*y})
+    choose_model(other)
+    replacement_dialog.get_by_role("button",name="Discard working copy").tap()
+    page.get_by_text("second · 1 material",exact=True).wait_for()
+    assert page.get_by_role("button",name="Undo stroke").is_disabled()
+    choose_model(model)
+    page.get_by_text("uv-quad · 1 material",exact=True).wait_for()
+    assert other.read_bytes() == replacement
     page.get_by_label("Interaction").select_option("paint")
     preview.tap(position={"x":box["width"]/2,"y":box["height"]*y})
     page.locator("#shClose").tap()
