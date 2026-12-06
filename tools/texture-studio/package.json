@@ -1,0 +1,6 @@
+{
+  "name": "foxboard-texture-renderer",
+  "private": true,
+  "scripts": {"build": "node pack.mjs"},
+  "devDependencies": {"esbuild": "0.25.12", "three": "0.180.0"}
+}
