@@ -4889,7 +4889,7 @@ function openTextureStudio(job){
 async function mountTextureStudio(body,status,job){
   let active=true;
   let cleanup=()=>{};
-  let painted=false;
+  const paintedMaterials=new Set();
   const keep=h('button',{type:'button',autofocus:'',style:'min-height:44px'},'Keep editing');
   const discard=h('button',{type:'button',style:'min-height:44px'},'Discard working copy');
   const choice=h('dialog',{'aria-labelledby':'paint-close-title'},
@@ -4899,16 +4899,18 @@ async function mountTextureStudio(body,status,job){
   body.append(choice);
   keep.onclick=()=>choice.close();
   choice.onclose=()=>{ if(!choice.open) discard.onclick=null; };
-  const askDiscard=(title,action)=>{
+  const defaultExplanation=choice.querySelector('p').textContent;
+  const askDiscard=(title,action,explanation=defaultExplanation)=>{
     if(choice.open) return;
     choice.querySelector('h3').textContent=title;
+    choice.querySelector('p').textContent=explanation;
     discard.onclick=()=>{ choice.close(); action(); };
     choice.showModal();
     keep.focus();
   };
   closeTextureStudio=retry=>{
-    if(painted){
-      askDiscard('Close painted working copy?',()=>{ painted=false; retry(); });
+    if(paintedMaterials.size){
+      askDiscard('Close painted working copy?',()=>{ paintedMaterials.clear(); retry(); });
       return false;
     }
     active=false; cleanup(); closeTextureStudio=null;
@@ -5047,7 +5049,7 @@ async function mountTextureStudio(body,status,job){
     materials=[...new Set(meshes.flatMap(mesh=>[mesh.material].flat()))];
     retiredTextures=new Set();
     undo=[];
-    painted=false;
+    paintedMaterials.clear();
     name=label;
     slot.replaceChildren(...materials.map((m,i)=>h('option',{value:i},m.name||`Material ${i+1}`)));
     scene.add(asset.scene);
@@ -5077,7 +5079,7 @@ async function mountTextureStudio(body,status,job){
     if(!file) return;
     modelFile.value='';
     const replace=()=>runLoad(()=>file.arrayBuffer(),file.name.replace(/\.glb$/i,''));
-    if(painted) askDiscard('Replace painted working copy?',replace);
+    if(paintedMaterials.size) askDiscard('Replace painted working copy?',replace);
     else replace();
   };
   function setMap(material,key,texture){
@@ -5096,30 +5098,91 @@ async function mountTextureStudio(body,status,job){
     }
     return texture;
   }
+  // Read only a bounded header. A 16 MP RGBA decode is at most 64 MB of
+  // source pixels, in addition to the existing 2048-square destination canvas.
+  async function checkPhotoSize(file){
+    if(file.size>24*1024*1024) throw new Error('Texture exceeds 24 MiB. Choose a smaller photo.');
+    const header=new DataView(await file.slice(0,1024*1024).arrayBuffer());
+    const u8=i=>header.getUint8(i),u16=i=>header.getUint16(i),u32=i=>header.getUint32(i);
+    const invalid=()=>new Error('The source image could not be decoded.');
+    function check(w,h){
+      if(!w||!h) throw invalid();
+      if(w*h>16000000 || Math.max(w,h)>16384)
+        throw new Error('Texture too large. Resize to 16 megapixels or less and at most 16,384 pixels per side.');
+    }
+    try{
+      if(u32(0)===0x89504e47 && u32(4)===0x0d0a1a0a && u32(12)===0x49484452)
+        return check(u32(16),u32(20));
+      if(u16(0)===0xffd8){
+        for(let i=2;i+4<header.byteLength && u8(i)===255;){
+          while(u8(i)===255)i++;
+          const marker=u8(i++),len=u16(i);
+          if(len<2 || i+len>header.byteLength || marker===218)break;
+          if([192,193,194,195,197,198,199,201,202,203,205,206,207].includes(marker))
+            return check(u16(i+5),u16(i+3));
+          i+=len;
+        }
+      }
+      if(u32(0)===0x52494646 && u32(8)===0x57454250){
+        for(let i=12;i+8<header.byteLength;){
+          const kind=u32(i),len=header.getUint32(i+4,true),start=i+8;
+          if(kind===0x56503858){
+            if(u8(start)&2)throw new Error('Choose a still WebP image.');
+            const le24=j=>u8(j)+(u8(j+1)<<8)+(u8(j+2)<<16);
+            check(1+le24(start+4),1+le24(start+7));
+          }
+          if(kind===0x56503820)return check(header.getUint16(start+6,true)&16383,header.getUint16(start+8,true)&16383);
+          if(kind===0x5650384c){
+            const bits=header.getUint32(start+1,true);
+            return check(1+(bits&16383),1+((bits>>>14)&16383));
+          }
+          i=start+len+(len%2);
+        }
+      }
+    }catch(e){if(e instanceof RangeError)throw invalid();throw e}
+    throw invalid();
+  }
   mapFile.onchange=async()=>{
     const file=mapFile.files[0];
-    if(!file) return;
+    if(!file||mapFile.disabled) return;
     mapFile.value='';
     const material=current(), key=mapSlot.value, label=mapSlot.selectedOptions[0].textContent;
     const version=++materialVersion, target=asset;
+    const currentImport=()=>active && asset===target && version===materialVersion;
+    mapFile.disabled=true;
     try{
       if(key!=='map'&&!material.isMeshStandardMaterial) throw new Error('Choose a PBR material for this map.');
+      await checkPhotoSize(file);
+      if(!currentImport())return;
       const bitmap=await createImageBitmap(file,{colorSpaceConversion:key==='map'?'default':'none'});
+      let canvas;
       try{
-        if(!active||asset!==target||version!==materialVersion) return;
+        if(!currentImport())return;
         const scale=Math.min(1,2048/Math.max(bitmap.width,bitmap.height));
-        const canvas=h('canvas',{width:Math.max(1,Math.round(bitmap.width*scale)),height:Math.max(1,Math.round(bitmap.height*scale))});
+        canvas=h('canvas',{width:Math.max(1,Math.round(bitmap.width*scale)),height:Math.max(1,Math.round(bitmap.height*scale))});
         canvas.getContext('2d').drawImage(bitmap,0,0,canvas.width,canvas.height);
+      }finally{ bitmap.close(); }
+      const apply=()=>{
+        if(!currentImport())return;
         setMap(material,key,canvasTexture(canvas,key,material[key]));
-        if(key==='map') material.color.set(0xffffff);
+        if(key==='map'){
+          material.color.set(0xffffff);
+          undo=undo.filter(stroke=>stroke.material!==material);
+          paintedMaterials.delete(material);
+        }
         if(key==='roughnessMap') { material.roughnessMap=scalarMap(material.roughnessMap,1); material.roughness=1; }
         if(key==='metalnessMap') { material.metalnessMap=scalarMap(material.metalnessMap,2); material.metalness=1; }
-        if(key==='map') undo=undo.filter(stroke=>stroke.material!==material);
         refresh();
         drawPreview();
         say(`Applied ${label} · ${canvas.width} × ${canvas.height}`);
-      }finally{ bitmap.close(); }
-    }catch(e){ say(e.message); }
+      };
+      if(choice.open || drawing){say('Import cancelled. Finish editing and choose the texture again.');return}
+      if(key==='map' && paintedMaterials.has(material)){
+        askDiscard('Replace painted base color?',apply,
+          'Keep editing preserves your paint and undo history. Discard working copy replaces this material’s base color with the selected image.');
+      }else apply();
+    }catch(e){ if(currentImport())say(e.message); }
+    finally{ mapFile.disabled=false; }
   };
   function scalarMap(texture,channel){
     const canvas=texture.image;
@@ -5192,12 +5255,12 @@ async function mountTextureStudio(body,status,job){
     if(!drawing.snapshot){
       // A stroke made while a replacement is parsing supersedes that request.
       loadVersion++;
-      drawing.snapshot={material,texture,previouslyPainted:painted,pixels:ctx.getImageData(0,0,canvas.width,canvas.height)};
+      drawing.snapshot={material,texture,previouslyPainted:paintedMaterials.has(material),pixels:ctx.getImageData(0,0,canvas.width,canvas.height)};
     }
     const uv=coords.clone();
     texture.updateMatrix();
     texture.transformUv(uv);
-    painted=true;
+    paintedMaterials.add(material);
     ctx.fillStyle=color.value;
     ctx.beginPath();
     ctx.arc(uv.x*canvas.width,uv.y*canvas.height,Number(size.value),0,Math.PI*2);
@@ -5231,8 +5294,8 @@ async function mountTextureStudio(body,status,job){
     refresh();
   });
   undoButton.onclick=()=>{
-    const {texture,pixels,previouslyPainted}=undo.pop();
-    painted=previouslyPainted;
+    const {material,texture,pixels,previouslyPainted}=undo.pop();
+    if(!previouslyPainted) paintedMaterials.delete(material);
     texture.image.getContext('2d').putImageData(pixels,0,0);
     texture.needsUpdate=true;
     refresh();
